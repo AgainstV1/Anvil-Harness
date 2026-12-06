@@ -1,0 +1,23 @@
+name: ci
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo build
+        run: cargo build --release --locked 2>&1 | tail -100 || cargo build --release 2>&1 | tail -100
+      - name: cargo clippy
+        run: cargo clippy --all-targets 2>&1 | tail -60
