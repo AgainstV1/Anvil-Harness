@@ -1,5 +1,9 @@
 # The verifier. An agent edits code, dispatches this, and reads the artifact.
 # Keep it boring and pinned: a flaky build makes every model look stupid.
+#
+# Note: android-actions/setup-android@v3 is currently broken (sdkmanager 16 no
+# longer ships the `tools` package it installs). This uses the SDK that is
+# already on the ubuntu runner instead.
 
 name: android-build
 
@@ -30,16 +34,16 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install pinned SDK + NDK
+      - name: Configure Android SDK
         run: |
-          sdkmanager --install \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;27.0.12077973"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          SDKMANAGER=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          yes 2>/dev/null | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" || true
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -50,11 +54,15 @@ jobs:
       - name: cargo-ndk
         run: cargo install cargo-ndk --locked
 
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
-
       - name: Gradle ${{ inputs.task }}
-        run: ./gradlew --no-daemon --stacktrace ${{ inputs.task }}
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon --stacktrace ${{ inputs.task }}
+          else
+            echo "no wrapper committed; using the runner's gradle"
+            gradle --no-daemon --stacktrace ${{ inputs.task }}
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
