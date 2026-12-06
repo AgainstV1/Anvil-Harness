@@ -170,17 +170,29 @@ Practical rules:
 
 ## What is verified, and what is not
 
-Verified in this repo:
+Verified on GitHub Actions, not just read:
 
-- The `rmcp` 3.12 server API (typed `#[tool_router]` / `#[tool]` /
-  `#[tool_handler]`, `Parameters<T>`, `Json<T>`) is taken from the upstream
-  `modelcontextprotocol/rust-sdk` examples.
-- The ACP method names, request/response field names, `protocolVersion = 2`,
-  and the permission outcome shape (`{"outcome":{"outcome":"selected",
-  "optionId":...}}`) are taken from `zed-industries/agent-client-protocol`
-  schema v2.
+- **It compiles.** `cargo build --release` is green on `ubuntu-latest` with
+  `rmcp 3.12.1`. Both binaries build: `android-mcp v0.1.0` and
+  `harness v0.1.0`.
+- **It runs.** The built `android-mcp` completes an MCP handshake and answers
+  `tools/list` with all six tools and their JSON schemas, negotiated at
+  protocol `2025-06-18`.
+- **The artifact path is real.** `gh run download` against a completed Android
+  build produced `app-debug.apk` (16.4 MB) and `app-release-unsigned.apk`
+  under the exact nested layout `find_apk` walks.
 
-Not verified: neither crate has been compiled. The sandbox used to write this
-has no Rust toolchain and the toolchain CDN is unreachable, so run
-`cargo build` before trusting anything. Expect small fixes in the
-`rmcp` macro attributes if 3.12 differs from the example snapshot.
+Toolchain note: pin **rustc 1.89 or newer**. `rmcp` pulls `uuid 1.29.3`, which
+declares `rust-version = 1.89`. A 1.88 pin fails at resolve time with
+"rustc 1.88.0 is not supported by the following package".
+
+Still unverified:
+
+- **A live ACP agent.** The ACP method names, field names, `protocolVersion = 2`
+  and the permission outcome shape come from
+  `zed-industries/agent-client-protocol` schema v2, but `harness` has not yet
+  been run against a real agent binary. That is the next thing to try, and it
+  is the most likely place for a shape mismatch.
+- **`build_apk` end to end.** It needs a token with `actions: write` to
+  dispatch a workflow. A read-only token fails at the `gh workflow run` step
+  with a 403.
