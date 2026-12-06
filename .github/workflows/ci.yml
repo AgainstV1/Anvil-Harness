@@ -21,3 +21,11 @@ jobs:
         run: cargo build --release
       - name: cargo clippy
         run: cargo clippy --all-targets
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-bin
+          path: |
+            target/release/android-mcp
+            target/release/harness
+          retention-days: 14
