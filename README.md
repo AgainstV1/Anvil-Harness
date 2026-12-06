@@ -1,94 +1,55 @@
-# android-harness
+# Anvil Room
 
-Give any coding agent a real Android build loop: edit Kotlin, build on GitHub
-Actions, install on a device, screenshot it, read the crash log, fix it.
+A room full of bots with their own personalities that talk to each other and to
+you. Android, Kotlin, Jetpack Compose. Bring your own API key.
 
-Two Rust binaries:
+Modelled on Grok Bot's shape: durable bots with a name, colour and personality,
+grouped into a room of 2–6 that respond to each other, with `@name` to direct a
+question at one of them.
 
-- `android-mcp` — MCP server exposing `build_apk`, `install_apk`,
-  `launch_app`, `screenshot`, `logcat`, `sign_apk`
-- `harness` — ACP client that spawns an agent, attaches the tool pack, sends
-  one prompt, streams the session
+## What it does
 
-Read [ARCHITECTURE.md](ARCHITECTURE.md) first. It explains why this is an ACP
-client instead of a new model loop, and the terms-of-service limits on using a
-Gemini subscription.
+- **Bots** — name, colour, personality, optional per-bot model and temperature.
+- **Rooms** — pick which bots are in the room.
+- **Talk** — every member answers in turn. `@Vera` makes only Vera answer.
+- **Streaming** — replies appear token by token as each bot thinks.
+- **Local** — everything is stored on the device. No account, no server.
 
-## Build
+## Setup
 
-```sh
-cargo build --release
-```
+1. Install the APK.
+2. Settings → paste a base URL, an API key and a default model.
+3. Bots → edit the three starters or make your own.
+4. Rooms → open *The Room* and say something.
 
-Binaries land in `target/release/`.
+Defaults to Gemini's OpenAI-compatible endpoint. Anything OpenAI-shaped works:
 
-## Wire it to your repo
+| Provider | Base URL |
+|---|---|
+| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| OpenAI | `https://api.openai.com/v1` |
+| xAI | `https://api.x.ai/v1` |
+| OpenRouter | `https://openrouter.ai/api/v1` |
+| Groq | `https://api.groq.com/openai/v1` |
+| DeepSeek | `https://api.deepseek.com/v1` |
+| Ollama (local) | `http://127.0.0.1:11434/v1` |
 
-1. Copy `.github/workflows/android-build.yml` into the Android repo.
-2. Make sure the workflow can run: `gh workflow list --repo owner/repo`.
-3. Export the defaults the MCP server reads:
+## How a turn works
 
-```sh
-export HARNESS_REPO=owner/repo
-export HARNESS_WORKFLOW=android-build.yml
-export HARNESS_REF=main
-export GEMINI_API_KEY=...        # API-key path
-```
+1. You send a message. It is appended to the room.
+2. Speakers are chosen: `@mentioned` bots only, in the order named; otherwise
+   every member.
+3. Each bot is called with its personality as the system prompt and the full
+   transcript as context, and told to reply under 120 words without writing
+   anyone else's lines.
+4. Replies stream in and are appended, so the next bot sees them.
 
-## Run
+`rounds` in a room controls how many passes the members make. One is usually
+enough; two gives you a real back-and-forth.
 
-API-key path, with any provider-agnostic ACP agent:
+## Notes
 
-```sh
-./target/release/harness \
-  --agent "opencode acp" \
-  --cwd ~/src/atelier \
-  --mcp "$PWD/target/release/android-mcp" \
-  --prompt "Add a settings screen. Build it, install it, screenshot it, and
-            keep going until the screenshot shows the new screen."
-```
-
-Subscription path, with Google's official ACP binary:
-
-```sh
-./target/release/harness --agent "antigravity-acp" ...
-```
-
-## Register the MCP server directly
-
-Any MCP client can use `android-mcp` on its own:
-
-```json
-{
-  "mcpServers": {
-    "android": {
-      "command": "/abs/path/to/android-mcp",
-      "args": [],
-      "env": { "HARNESS_REPO": "owner/repo" }
-    }
-  }
-}
-```
-
-## Local device
-
-`adb` must see a device or emulator:
-
-```sh
-adb devices
-```
-
-For an emulator plus a pinned toolchain in one image:
-
-```sh
-docker build -t android-harness docker/
-docker run --rm -it --privileged -v "$PWD:/work" android-harness
-```
-
-`--privileged` is only needed for KVM acceleration; without it the emulator
-falls back to software rendering and is very slow.
-
-## Agent instructions
-
-`agents/android.md` is a system prompt tuned for this loop, including the
-rules that keep weak models from claiming a build passed when it did not.
+- The API key is stored in app-private storage, not encrypted at rest. It never
+  leaves the device except in the request to the provider you configured.
+- No connectors, no tools, no GitHub. That was the previous harness; this is a
+  conversation surface.

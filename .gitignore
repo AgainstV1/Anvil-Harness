@@ -1,1 +1,5 @@
-/target
+local.properties
+.gradle/
+build/
+*.iml
+.idea/
