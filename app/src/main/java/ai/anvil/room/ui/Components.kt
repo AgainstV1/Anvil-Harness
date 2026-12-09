@@ -1,13 +1,15 @@
 package ai.anvil.room.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,11 +24,83 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ai.anvil.room.model.Bot
 import ai.anvil.room.model.Msg
 
 @Composable
-fun BotAvatar(name: String, colorHex: String, size: Int = 32) {
+fun TrafficLights() {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        listOf(Mac.Red, Mac.Yellow, Mac.Green).forEach { colour ->
+            Box(Modifier.size(11.dp).background(colour, CircleShape))
+        }
+    }
+}
+
+/** A macOS window title bar: traffic lights, centred title, optional back. */
+@Composable
+fun MacWindowBar(
+    title: String,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 54.dp)
+                .padding(horizontal = 14.dp)
+        ) {
+            Row(
+                modifier = Modifier.align(Alignment.CenterStart),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TrafficLights()
+                if (onBack != null) {
+                    Spacer(Modifier.width(14.dp))
+                    Text(
+                        text = "‹",
+                        fontSize = 24.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { onBack() },
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                )
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            if (trailing != null) {
+                Box(Modifier.align(Alignment.CenterEnd)) { trailing() }
+            }
+        }
+    }
+}
+
+@Composable
+fun BotAvatar(name: String, colorHex: String, size: Int = 26) {
     Box(
         modifier = Modifier.size(size.dp).background(parseHex(colorHex), CircleShape),
         contentAlignment = Alignment.Center,
@@ -34,47 +108,53 @@ fun BotAvatar(name: String, colorHex: String, size: Int = 32) {
         Text(
             text = name.take(1).uppercase(),
             color = Color.White,
-            fontWeight = FontWeight.Bold,
-            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (size / 2.2f).sp,
         )
     }
 }
 
+/** iMessage-style bubble: mine on the right in blue, theirs on the left in grey. */
 @Composable
-fun MessageRow(msg: Msg) {
-    val isMe = msg.authorId == null
+fun ChatBubble(msg: Msg) {
+    val mine = msg.authorId == null
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Top,
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom,
     ) {
-        if (!isMe) {
-            BotAvatar(msg.authorName, msg.color, 28)
-            Spacer(Modifier.width(8.dp))
+        if (!mine) {
+            BotAvatar(msg.authorName, msg.color, 24)
+            Spacer(Modifier.width(7.dp))
         }
-        Column(modifier = Modifier.widthIn(max = 300.dp)) {
-            Text(
-                text = if (isMe) "You" else msg.authorName,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isMe) MaterialTheme.colorScheme.primary else parseHex(msg.color),
-            )
-            Spacer(Modifier.height(3.dp))
+        Column(
+            modifier = Modifier.widthIn(max = 285.dp),
+            horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+        ) {
+            if (!mine) {
+                Text(
+                    text = msg.authorName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = parseHex(msg.color),
+                    modifier = Modifier.padding(start = 5.dp, bottom = 3.dp),
+                )
+            }
             Surface(
-                color = if (isMe) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                color = if (mine) {
+                    MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.surfaceVariant
                 },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(18.dp),
             ) {
                 Text(
                     text = if (msg.text.isBlank()) "…" else msg.text,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (msg.error) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
+                    color = when {
+                        msg.error -> MaterialTheme.colorScheme.error
+                        mine -> Color.White
+                        else -> MaterialTheme.colorScheme.onSurface
                     },
                 )
             }
@@ -82,7 +162,72 @@ fun MessageRow(msg: Msg) {
     }
 }
 
-val BotPalette = listOf(
-    "#5C6BC0", "#C62828", "#2E7D32", "#1565C0",
-    "#6A1B9A", "#EF6C00", "#00838F", "#4E342E",
-)
+/** A bot switch, sitting under the prompt box. Tap to include or exclude. */
+@Composable
+fun BotChip(
+    bot: Bot,
+    selected: Boolean,
+    speaking: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        shape = RoundedCornerShape(9.dp),
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        ),
+        modifier = Modifier.clickable { onClick() },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(7.dp).background(parseHex(bot.color), CircleShape))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = bot.name,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+            if (speaking) {
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun EmptyState(title: String, body: String) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.width(0.dp))
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}

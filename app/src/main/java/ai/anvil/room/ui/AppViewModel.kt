@@ -2,13 +2,14 @@ package ai.anvil.room.ui
 
 import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ai.anvil.room.data.Store
 import ai.anvil.room.engine.appendMsg
-import ai.anvil.room.engine.pickSpeakers
+import ai.anvil.room.engine.members
 import ai.anvil.room.engine.renderTranscript
 import ai.anvil.room.engine.room
 import ai.anvil.room.engine.updateMsg
@@ -21,14 +22,22 @@ import ai.anvil.room.model.Settings
 import ai.anvil.room.model.defaultState
 import ai.anvil.room.net.LlmClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = Store(app)
     private val llm = LlmClient()
+
+    /** Guards read-modify-write of [state] while several replies stream at once. */
+    private val stateLock = ReentrantLock()
 
     var state by mutableStateOf(AppState())
         private set
@@ -36,17 +45,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var busy by mutableStateOf(false)
         private set
-    var activeSpeaker by mutableStateOf<String?>(null)
+    var speakingIds by mutableStateOf<Set<String>>(emptySet())
         private set
+
+    /** Which bots are switched on per room. Defaults to the whole room. */
+    private val selection = mutableStateMapOf<String, Set<String>>()
 
     init {
         viewModelScope.launch {
             val loadedState = withContext(Dispatchers.IO) { store.load() }
-            state = if (loadedState.bots.isEmpty() && loadedState.rooms.isEmpty()) {
-                defaultState()
-            } else {
-                loadedState
-            }
+            state = loadedState
             loaded = true
         }
     }
@@ -54,6 +62,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun commit(next: AppState) {
         state = next
         viewModelScope.launch { withContext(Dispatchers.IO) { store.save(next) } }
+    }
+
+    // ---- selection ---------------------------------------------------------
+
+    fun selectedFor(room: Room): Set<String> =
+        selection[room.id] ?: room.memberIds.toSet()
+
+    fun toggleBot(room: Room, botId: String) {
+        val current = selectedFor(room).toMutableSet()
+        if (!current.remove(botId)) current.add(botId)
+        selection[room.id] = current
+    }
+
+    fun setAllSelected(room: Room, all: Boolean) {
+        selection[room.id] = if (all) room.memberIds.toSet() else emptySet()
     }
 
     // ---- settings ----------------------------------------------------------
@@ -75,6 +98,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteBot(id: String) {
+        selection.replaceAll { _, ids -> ids - id }
         commit(
             state.copy(
                 bots = state.bots.filter { it.id != id },
@@ -95,15 +119,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteRoom(id: String) {
+        selection.remove(id)
         commit(state.copy(rooms = state.rooms.filter { it.id != id }))
     }
 
     // ---- the meeting -------------------------------------------------------
 
+    /**
+     * Every chosen bot answers at the same time, each from the same transcript.
+     * They do not wait for each other, so a room of four replies in the time of
+     * one slow reply rather than four.
+     */
     fun send(roomId: String, raw: String) {
         val text = raw.trim()
         if (text.isEmpty() || busy) return
         val current = state.room(roomId) ?: return
+
+        val chosen = selectedFor(current)
+        val speakers = state.members(current).filter { it.id in chosen }
+        if (speakers.isEmpty()) return
 
         val userMsg = Msg(
             id = UUID.randomUUID().toString(),
@@ -114,49 +148,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
         commit(state.appendMsg(roomId, userMsg))
 
-        val speakers = pickSpeakers(text, current, state.bots)
-        if (speakers.isEmpty()) return
+        // Snapshot once: parallel replies all answer the same moment.
+        val settings = state.settings
+        val roster = state.bots
+        val transcript = renderTranscript(state.room(roomId)?.messages.orEmpty())
 
         busy = true
+        speakingIds = speakers.map { it.id }.toSet()
+
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    repeat(current.rounds.coerceIn(1, 5)) {
-                        for (bot in speakers) {
-                            activeSpeaker = bot.id
+                    coroutineScope {
+                        speakers.map { bot ->
+                            async {
+                                val placeholder = Msg(
+                                    id = UUID.randomUUID().toString(),
+                                    authorId = bot.id,
+                                    authorName = bot.name,
+                                    color = bot.color,
+                                    text = "",
+                                    ts = System.currentTimeMillis(),
+                                )
+                                stateLock.withLock { state = state.appendMsg(roomId, placeholder) }
 
-                            val placeholder = Msg(
-                                id = UUID.randomUUID().toString(),
-                                authorId = bot.id,
-                                authorName = bot.name,
-                                color = bot.color,
-                                text = "",
-                                ts = System.currentTimeMillis(),
-                            )
-                            state = state.appendMsg(roomId, placeholder)
-
-                            // Everything said so far, minus the empty placeholder.
-                            val transcript = renderTranscript(
-                                state.room(roomId)?.messages.orEmpty().dropLast(1)
-                            )
-
-                            try {
-                                llm.streamReply(state.settings, bot, state.bots, transcript) { delta ->
-                                    state = state.updateMsg(roomId, placeholder.id) {
-                                        it.copy(text = it.text + delta)
+                                try {
+                                    llm.streamReply(settings, bot, roster, transcript) { delta ->
+                                        stateLock.withLock {
+                                            state = state.updateMsg(roomId, placeholder.id) {
+                                                it.copy(text = it.text + delta)
+                                            }
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    val reason = e.message ?: "request failed"
+                                    stateLock.withLock {
+                                        state = state.updateMsg(roomId, placeholder.id) {
+                                            it.copy(text = reason, error = true)
+                                        }
                                     }
                                 }
-                            } catch (e: Exception) {
-                                val reason = e.message ?: "request failed"
-                                state = state.updateMsg(roomId, placeholder.id) {
-                                    it.copy(text = reason, error = true)
-                                }
                             }
-                        }
+                        }.awaitAll()
                     }
                 }
             } finally {
-                activeSpeaker = null
+                speakingIds = emptySet()
                 busy = false
             }
         }

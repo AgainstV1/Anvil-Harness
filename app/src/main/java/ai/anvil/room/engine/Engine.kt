@@ -12,23 +12,13 @@ fun renderTranscript(messages: List<Msg>): String =
         "$who: ${m.text.trim()}"
     }
 
-/**
- * Who speaks next.
- *
- * If the user @mentioned anyone, only those bots answer, in the order they were
- * named. Otherwise every member answers once. This is the Grok Bot rule and it
- * is the one that keeps a room readable.
- */
-fun pickSpeakers(userText: String, room: Room, bots: List<Bot>): List<Bot> {
-    val members = room.memberIds.mapNotNull { id -> bots.firstOrNull { it.id == id } }
-    val mentioned = members.filter { bot ->
-        val pattern = Regex("@(" + Regex.escape(bot.name) + ")\\b", RegexOption.IGNORE_CASE)
-        pattern.containsMatchIn(userText)
-    }
-    return if (mentioned.isNotEmpty()) mentioned else members
-}
-
 fun AppState.room(id: String): Room? = rooms.firstOrNull { it.id == id }
+
+fun AppState.bot(id: String?): Bot? = bots.firstOrNull { it.id == id }
+
+/** The bots actually in a room, in member order, skipping deleted bots. */
+fun AppState.members(room: Room): List<Bot> =
+    room.memberIds.mapNotNull { id -> bots.firstOrNull { it.id == id } }
 
 fun AppState.withRoom(updated: Room): AppState =
     copy(rooms = rooms.map { if (it.id == updated.id) updated else it })
@@ -44,5 +34,3 @@ fun AppState.updateMsg(roomId: String, msgId: String, transform: (Msg) -> Msg): 
         r.copy(messages = r.messages.map { if (it.id == msgId) transform(it) else it })
     )
 }
-
-fun AppState.bot(id: String?): Bot? = bots.firstOrNull { it.id == id }
